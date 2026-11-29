@@ -10,6 +10,14 @@ import java.util.Locale;
 
 public abstract class AbstractUnicodeProvider implements UnicodeProviderInterface, JsonTemplate {
 
+    @JsonIgnore
+    @Override
+    public abstract String getStringType();
+
+    @JsonIgnore
+    @Override
+    public abstract @NotNull String getFilePath();
+
     @JsonProperty("type")
     public final String type;
     @JsonProperty("filter")

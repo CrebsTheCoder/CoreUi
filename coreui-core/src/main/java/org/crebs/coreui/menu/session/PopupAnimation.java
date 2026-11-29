@@ -35,7 +35,7 @@ public record PopupAnimation(double from, boolean opening, long tick) {
         if (position < 0 || position > 511 || tick < 0) {
             throw new IllegalArgumentException("Popup encoding requires a position and stamped clock");
         }
-        int clock = (int) Math.floorMod(tick, CLOCK_TICKS);
+        int clock = Math.floorMod(tick, CLOCK_TICKS);
         int mode = (opening ? 0 : 16) | (int) Math.round(from * 15);
         return (alphaBase + mode) << 24 | (position & 255) << 16
                 | ((position >> 8) | ((clock & 127) << 1)) << 8 | (clock >> 7);

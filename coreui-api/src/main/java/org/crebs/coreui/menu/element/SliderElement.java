@@ -32,6 +32,6 @@ public record SliderElement(ElementProperties properties, int min, int max, int 
             throw new IllegalArgumentException("Slider value must be finite");
         }
         long snapped = (long) min + Math.round((Math.clamp(value, min, max) - min) / step) * step;
-        return (int) Math.clamp(snapped, min, max);
+        return Math.clamp(snapped, min, max);
     }
 }

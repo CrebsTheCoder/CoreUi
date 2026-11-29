@@ -35,6 +35,7 @@ public class UnicodeFileRegister implements JsonTemplate {
 
 
     @Override
+    @JsonIgnore
     public @NotNull String getFilePath() {
         return fullWritePath;
     }

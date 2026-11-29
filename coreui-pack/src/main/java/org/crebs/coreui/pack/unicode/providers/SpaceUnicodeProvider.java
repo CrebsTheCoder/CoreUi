@@ -23,7 +23,7 @@ public class SpaceUnicodeProvider extends AbstractUnicodeProvider {
 
     }
 
-    public SpaceUnicodeProvider addAdvancesCase(@NotNull String key, @NotNull double value){
+    public SpaceUnicodeProvider addAdvancesCase(@NotNull String key, double value){
         advances.put(key, value);
         return this;
     }
