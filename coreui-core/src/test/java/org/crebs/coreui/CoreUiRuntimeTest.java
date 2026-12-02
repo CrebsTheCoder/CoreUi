@@ -3,7 +3,14 @@ package org.crebs.coreui;
 import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.key.Key;
 import org.crebs.coreui.menu.CoreMenu;
+import net.kyori.adventure.text.Component;
 import org.crebs.coreui.menu.element.ButtonElement;
+import org.crebs.coreui.menu.element.Bounds;
+import org.crebs.coreui.menu.element.CustomElement;
+import org.crebs.coreui.menu.element.ElementProperties;
+import org.crebs.coreui.menu.element.LabelElement;
+import org.crebs.coreui.menu.element.TextInputElement;
+import org.crebs.coreui.menu.style.MenuTheme;
 import org.crebs.coreui.menu.element.ToggleElement;
 import org.crebs.coreui.menu.style.ThemeColour;
 import org.crebs.coreui.platform.*;
@@ -70,6 +77,69 @@ class CoreUiRuntimeTest {
         assertTrue(runtime.getSession(viewer).orElseThrow().value(toggle));
     }
 
+    @Test
+    void laysOutGroupsAndKeepsCustomElementsAndUpdatesViewerLocal() {
+        record CustomLabel(ElementProperties properties) implements CustomElement {
+            public void render(Canvas canvas) {
+                canvas.text(0, 0, properties.label());
+            }
+        }
+        var theme = new MenuTheme(ThemeColour.DARK, 0xFFEEAA, 0xFFDD88);
+        CoreMenu menu = CoreMenu.builder("layout").title("Layout").menuTheme(theme)
+            .row(8, 4, row -> {
+                row.custom("custom", CustomLabel::new).size(30, 9).label("Hi").add();
+                row.label("label", "Original").size(80, 9).add();
+            })
+            .column(0, 30, 8, 4, column -> {
+                column.toggle("toggle").add();
+                column.label("footer", "Footer").add();
+            }).build();
+        assertEquals(new Bounds(42, 8, 80, 9), menu.getElements().get(1).bounds());
+        assertEquals(new Bounds(8, 75, 284, 9), menu.getElements().get(3).bounds());
+
+        runtime.open(viewer, menu);
+        Viewer other = new Viewer(UUID.randomUUID());
+        runtime.open(other, menu);
+        var session = runtime.getSession(viewer).orElseThrow();
+        ToggleElement toggle = (ToggleElement) session.element("toggle");
+        session.toggle(toggle);
+        LabelElement updated = new LabelElement(new ElementProperties(
+                "label", new Bounds(42, 8, 80, 9), "main", Component.text("Updated"), Component.empty()));
+        runtime.updateElement(viewer, updated);
+        assertSame(session, runtime.getSession(viewer).orElseThrow());
+        assertEquals(theme, session.getMenuTheme());
+        assertTrue(session.value(toggle));
+        assertSame(updated, session.element("label"));
+        assertSame(menu.getElements().get(1), runtime.getSession(other).orElseThrow().element("label"));
+    }
+
+    @Test
+    void submitsAndCancelsTextWithOneUseKeysAndTracksMenuLifecycle() {
+        List<String> events = new ArrayList<>();
+        CoreMenu editor = CoreMenu.builder("editor").title("Editor").theme(ThemeColour.LIGHT).rememberValues()
+            .onOpen(v -> events.add("open editor"))
+            .onClose(v -> events.add("close editor"))
+            .onSwitch((v, previous, next) -> events.add(previous.getId() + " -> " + next.getId()))
+            .textInput("name").label("Name").maxLength(8)
+                .onChange((v, value) -> events.add(value)).add().build();
+        runtime.open(viewer, editor);
+        var session = runtime.getSession(viewer).orElseThrow();
+        TextInputElement input = (TextInputElement) session.element("name");
+        runtime.handleClick(viewer, session.registerClick(input, v -> fail("Expected text interaction")));
+        var first = platform.prompt;
+        runtime.handleClick(viewer, first.submit(), "Crebs");
+        runtime.handleClick(viewer, first.submit(), "Replay");
+        assertEquals("Crebs", session.textValue(input));
+        runtime.handleClick(viewer, session.registerClick(input, v -> fail("Expected text interaction")));
+        assertEquals("Crebs", platform.prompt.value());
+        runtime.handleClick(viewer, platform.prompt.cancel(), "Discard");
+        assertEquals("Crebs", session.textValue(input));
+        runtime.open(viewer, toggleMenu());
+        assertEquals(List.of("open editor", "Crebs", "close editor", "editor -> test"), events);
+        runtime.open(viewer, editor);
+        assertEquals("Crebs", runtime.getSession(viewer).orElseThrow().textValue(input));
+    }
+
     private CoreMenu toggleMenu() {
         return CoreMenu.builder("test").title("Test").theme(ThemeColour.LIGHT).rememberValues()
             .toggle("toggle").position(10, 10).add().build();
@@ -83,6 +153,8 @@ class CoreUiRuntimeTest {
 
     private static final class FakePlatform implements MenuPlatform {
         private RenderedMenu frame;
+        private TextPrompt prompt;
+        public void showTextPrompt(MenuViewer viewer, TextPrompt prompt) { this.prompt = prompt; }
         private final List<Runnable> pending = new ArrayList<>();
         public void show(MenuViewer viewer, RenderedMenu menu) { frame = menu; }
         public void close(MenuViewer viewer) { frame = null; }

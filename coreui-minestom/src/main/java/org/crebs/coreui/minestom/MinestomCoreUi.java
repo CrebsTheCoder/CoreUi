@@ -1,6 +1,10 @@
 package org.crebs.coreui.minestom;
 
 import net.minestom.server.MinecraftServer;
+import net.kyori.adventure.nbt.CompoundBinaryTag;
+import net.kyori.adventure.nbt.StringBinaryTag;
+import net.kyori.adventure.text.Component;
+import org.crebs.coreui.menu.element.MenuElement;
 import net.minestom.server.dialog.*;
 import net.minestom.server.entity.Player;
 import net.minestom.server.event.Event;
@@ -31,8 +35,10 @@ public final class MinestomCoreUi implements AutoCloseable {
         runtime = new CoreUiRuntime(new Platform(), Logger.getLogger("CoreUi"));
         events.addListener(PlayerCustomClickEvent.class, event -> {
             if (event.getKey().namespace().equals("coreui")) {
+                String text = event.getPayload() instanceof CompoundBinaryTag payload
+                        && payload.get(TextPrompt.INPUT_KEY) instanceof StringBinaryTag value ? value.value() : null;
                 execute(ui -> {
-                    if (event.getPlayer().isOnline()) ui.handleClick(new MinestomViewer(event.getPlayer()), event.getKey());
+                    if (event.getPlayer().isOnline()) ui.handleClick(new MinestomViewer(event.getPlayer()), event.getKey(), text);
                 });
             }
         });
@@ -49,6 +55,12 @@ public final class MinestomCoreUi implements AutoCloseable {
         });
     }
 
+    public CompletableFuture<Void> updateElement(Player player, MenuElement replacement) {
+        return execute(ui -> {
+            if (player.isOnline()) ui.updateElement(new MinestomViewer(player), replacement);
+        });
+    }
+
     public CompletableFuture<Void> refresh(Player player) {
         return execute(ui -> {
             if (player.isOnline()) ui.refresh(new MinestomViewer(player));
@@ -59,7 +71,7 @@ public final class MinestomCoreUi implements AutoCloseable {
         return execute(ui -> ui.close(new MinestomViewer(player)));
     }
 
-    /** Runs menu operations on the scheduler. Player world changes need the player's own scheduler. */
+    /** runs CoreUi stuff on the server scheduler. Use the player's scheduler for world changes. */
     public CompletableFuture<Void> execute(Consumer<CoreUiRuntime> action) {
         Objects.requireNonNull(action);
         CompletableFuture<Void> result = new CompletableFuture<>();
@@ -107,6 +119,18 @@ public final class MinestomCoreUi implements AutoCloseable {
                 DialogAfterAction.NONE, List.of(new DialogBody.PlainMessage(menu.content(), 511)), List.of());
             viewer.unwrap(Player.class).showDialog(new Dialog.DialogList(metadata,
                 new HolderSet.Direct<Dialog>(List.of()), null, 1, 1));
+        }
+
+        public void showTextPrompt(MenuViewer viewer, TextPrompt prompt) {
+            var input = new DialogInput.Text(TextPrompt.INPUT_KEY, 240, prompt.label(), true,
+                    prompt.value(), prompt.maxLength(), null);
+            var metadata = new DialogMetadata(prompt.label(), null, true, false,
+                    DialogAfterAction.NONE, List.of(), List.of(input));
+            var submit = new DialogActionButton(Component.text("Save"), null, 100,
+                    new DialogAction.DynamicCustom(prompt.submit(), null));
+            var cancel = new DialogActionButton(Component.text("Cancel"), null, 100,
+                    new DialogAction.DynamicCustom(prompt.cancel(), null));
+            viewer.unwrap(Player.class).showDialog(new Dialog.Confirmation(metadata, submit, cancel));
         }
 
         public void close(MenuViewer viewer) { viewer.unwrap(Player.class).closeDialog(); }

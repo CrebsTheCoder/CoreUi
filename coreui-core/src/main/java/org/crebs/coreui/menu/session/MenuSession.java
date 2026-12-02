@@ -6,13 +6,15 @@ import org.crebs.coreui.menu.CoreMenu;
 import org.crebs.coreui.menu.Metrics;
 import org.crebs.coreui.menu.element.*;
 import org.crebs.coreui.menu.style.ThemeColour;
+import org.crebs.coreui.menu.style.MenuTheme;
 import java.util.*;
 import java.util.function.Consumer;
 
 public final class MenuSession {
     private final CoreMenu menu;
     private String activePage;
-    private ThemeColour theme;
+    private MenuTheme theme;
+    private final Map<String, MenuElement> elements = new LinkedHashMap<>();
     private final Map<String, Object> values = new HashMap<>();
     private PopupAnimation dropdownAnimation;
     private final Map<String, Motion> motions = new HashMap<>();
@@ -36,8 +38,9 @@ public final class MenuSession {
         this.menu = Objects.requireNonNull(menu);
         Objects.requireNonNull(saved);
         activePage = menu.getDefaultPage();
-        theme = menu.getTheme();
-        for (MenuElement element : menu.getElements()) {
+        theme = menu.getMenuTheme();
+        menu.getElements().forEach(element -> elements.put(element.id(), element));
+        for (MenuElement element : elements.values()) {
             switch (element) {
                 case ToggleElement toggle -> values.put(element.id(), saved.toggles().getOrDefault(element.id(), toggle.initialValue()));
                 case SliderElement slider -> {
@@ -49,6 +52,10 @@ public final class MenuSession {
                     int selected = option == null ? -1 : dropdown.options().indexOf(option);
                     values.put(element.id(), selected < 0 ? dropdown.initialValue() : selected);
                 }
+                case TextInputElement input -> {
+                    String savedText = saved.textInputs().get(input.id());
+                    values.put(input.id(), input.accepts(savedText) ? savedText : input.initialValue());
+                }
                 default -> { }
             }
         }
@@ -58,21 +65,23 @@ public final class MenuSession {
         Map<String, Boolean> toggles = new HashMap<>();
         Map<String, Integer> sliders = new HashMap<>();
         Map<String, net.kyori.adventure.text.Component> dropdowns = new HashMap<>();
-        for (MenuElement element : menu.getElements()) {
+        Map<String, String> textInputs = new HashMap<>();
+        for (MenuElement element : elements.values()) {
             switch (element) {
                 case ToggleElement toggle -> toggles.put(element.id(), value(toggle));
                 case SliderElement slider -> sliders.put(element.id(), value(slider));
                 case DropdownElement dropdown -> dropdowns.put(element.id(), dropdown.options().get(value(dropdown)));
+                case TextInputElement input -> textInputs.put(element.id(), textValue(input));
                 default -> { }
             }
         }
-        return new MenuValues(toggles, sliders, dropdowns);
+        return new MenuValues(toggles, sliders, dropdowns, textInputs);
     }
 
     public List<MenuElement> resetValues(String... ids) {
         List<MenuElement> targets = new ArrayList<>();
         for (String id : new LinkedHashSet<>(Arrays.asList(ids))) {
-            MenuElement element = menu.getElements().stream().filter(e -> e.id().equals(id)).findFirst()
+            MenuElement element = elements.values().stream().filter(e -> e.id().equals(id)).findFirst()
                     .orElseThrow(() -> new IllegalArgumentException("Unknown control: " + id));
             if (!(element instanceof ToggleElement || element instanceof SliderElement || element instanceof DropdownElement)) {
                 throw new IllegalArgumentException("Control has no value: " + id);
@@ -119,11 +128,70 @@ public final class MenuSession {
     }
 
     public ThemeColour getTheme() {
-        return theme;
+        return theme.skin();
     }
 
     public void setTheme(ThemeColour value) {
-        theme = Objects.requireNonNull(value);
+        setMenuTheme(MenuTheme.of(value));
+    }
+
+    public MenuTheme getMenuTheme() { return theme; }
+
+    public void setMenuTheme(MenuTheme value) { theme = Objects.requireNonNull(value); }
+
+    public List<MenuElement> getElements() { return List.copyOf(elements.values()); }
+
+    public MenuElement element(String id) {
+        MenuElement element = elements.get(id);
+        if (element == null) throw new IllegalArgumentException("Unknown element: " + id);
+        return element;
+    }
+
+    /**
+     * swap an element in this session. Keep the same id, page and type.
+     * call updateElement on CoreUi if you want it redrawn too.
+     */
+    public void replaceElement(MenuElement replacement) {
+        Objects.requireNonNull(replacement);
+        String id = replacement.id();
+        MenuElement previous = element(id);
+        if (previous.getClass() != replacement.getClass() || !previous.page().equals(replacement.page())) {
+            throw new IllegalArgumentException("Replacement for '" + id + "' must keep its type and page");
+        }
+        menu.validatePlacement(replacement);
+        switch (replacement) {
+            case ButtonElement button -> {
+                if (button.targetPage() != null && elements.values().stream().noneMatch(e -> e.page().equals(button.targetPage()))) {
+                    throw new IllegalArgumentException("Unknown target page: " + button.targetPage());
+                }
+                for (String target : button.resetValues()) {
+                    if (!values.containsKey(target) || element(target) instanceof TextInputElement) {
+                        throw new IllegalArgumentException("Invalid reset control: " + target);
+                    }
+                }
+            }
+            case SliderElement slider -> values.put(id, slider.snap(value((SliderElement) previous)));
+            case DropdownElement dropdown -> {
+                DropdownElement old = (DropdownElement) previous;
+                int selected = dropdown.options().indexOf(old.options().get(value(old)));
+                values.put(id, selected < 0 ? dropdown.initialValue() : selected);
+                if (dropdownId.equals(id)) {
+                    dropdownId = "";
+                    dropdownExpanded = false;
+                    dropdownAnimation = null;
+                }
+            }
+            case TextInputElement input -> {
+                if (textValue((TextInputElement) previous).length() > input.maxLength()) {
+                    values.put(id, input.initialValue());
+                }
+            }
+            default -> {}
+        }
+        elements.put(id, replacement);
+        clicks.values().removeIf(click -> click.elementId().equals(id));
+        if (pressedId.equals(id)) release();
+        motions.remove(id);
     }
 
     public String getFocusedId() {
@@ -131,12 +199,23 @@ public final class MenuSession {
     }
 
     public void focus(String id) {
-        if (menu.getElements().stream().noneMatch(e -> e.id().equals(id) && e.visibleOn(activePage))) {
+        if (elements.values().stream().noneMatch(e -> e.id().equals(id) && e.visibleOn(activePage))) {
             throw new IllegalArgumentException("Unknown visible element: " + id);
         }
         focusedId = id;
     }
 
+
+    public String textValue(TextInputElement element) {
+        requireElement(element);
+        return (String) values.get(element.id());
+    }
+
+    public void setTextValue(TextInputElement element, String value) {
+        requireElement(element);
+        if (!element.accepts(value)) throw new IllegalArgumentException("Invalid text for input '" + element.id() + "'");
+        values.put(element.id(), value);
+    }
 
     public boolean value(ToggleElement element) {
         requireElement(element);
@@ -266,7 +345,7 @@ public final class MenuSession {
     public String getPressedPart() { return pressedPart; }
 
     public void navigate(String page) {
-        if (page == null || page.equals("*") || menu.getElements().stream().noneMatch(e -> e.page().equals(page))) {
+        if (page == null || page.equals("*") || elements.values().stream().noneMatch(e -> e.page().equals(page))) {
             throw new IllegalArgumentException("Unknown page: " + page);
         }
         activePage = page;
@@ -321,7 +400,7 @@ public final class MenuSession {
     }
 
     private void requireElement(MenuElement element) {
-        if (menu.getElements().stream().noneMatch(candidate -> candidate == element)) {
+        if (elements.get(element.id()) != element) {
             throw new IllegalArgumentException("Element does not belong to this menu: " + element.id());
         }
     }

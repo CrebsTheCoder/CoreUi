@@ -2,6 +2,10 @@ package org.crebs.coreui.paper;
 
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.registry.RegistryKey;
+import io.papermc.paper.registry.data.dialog.ActionButton;
+import io.papermc.paper.registry.data.dialog.action.DialogAction;
+import io.papermc.paper.registry.data.dialog.input.DialogInput;
+import net.kyori.adventure.text.Component;
 import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
@@ -23,6 +27,16 @@ public final class PaperPlatform implements MenuPlatform {
                 .pause(false).canCloseWithEscape(true).afterAction(DialogBase.DialogAfterAction.NONE)
                 .body(List.of(DialogBody.plainMessage(menu.content(), 511))).build())
             .type(DialogType.dialogList(RegistrySet.valueSet(RegistryKey.DIALOG, List.of()), null, 1, 1))));
+    }
+
+    public void showTextPrompt(MenuViewer viewer, TextPrompt prompt) {
+        var input = DialogInput.text(TextPrompt.INPUT_KEY, 240, prompt.label(), true, prompt.value(), prompt.maxLength(), null);
+        var submit = ActionButton.create(Component.text("Save"), null, 100, DialogAction.customClick(prompt.submit(), null));
+        var cancel = ActionButton.create(Component.text("Cancel"), null, 100, DialogAction.customClick(prompt.cancel(), null));
+        viewer.unwrap(Player.class).showDialog(Dialog.create(builder -> builder.empty()
+            .base(DialogBase.builder(prompt.label()).pause(false).canCloseWithEscape(true)
+                .afterAction(DialogBase.DialogAfterAction.NONE).inputs(List.of(input)).build())
+            .type(DialogType.confirmation(submit, cancel))));
     }
 
     public void close(MenuViewer viewer) { viewer.unwrap(Player.class).closeDialog(); }

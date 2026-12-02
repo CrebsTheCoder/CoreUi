@@ -1,6 +1,6 @@
 package org.crebs.coreui.menu.element;
 
-public sealed interface MenuElement permits LabelElement, ButtonElement, ToggleElement, SliderElement, DropdownElement, PanelElement, DisplayElement, GlyphElement {
+public interface MenuElement {
 
     ElementProperties properties();
 

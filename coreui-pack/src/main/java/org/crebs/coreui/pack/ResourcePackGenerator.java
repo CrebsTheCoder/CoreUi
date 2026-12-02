@@ -57,7 +57,7 @@ public final class ResourcePackGenerator {
             if (!(entries instanceof Map<?, ?> glyphs)) throw new IllegalArgumentException("glyphs must be a mapping");
             return glyphs;
         } catch (RuntimeException exception) {
-            throw new IOException("Invalid glyphs.yml", exception);
+            throw new IOException("Invalid " + settings + ": " + exception.getMessage(), exception);
         }
     }
 
@@ -91,13 +91,23 @@ public final class ResourcePackGenerator {
 
     private Glyph readGlyph(Path file, String id, Object settings) throws IOException {
         if (!id.matches("[a-z0-9_/-]+")) throw new IOException("Glyph names must use lowercase letters, numbers, _, - or /: " + id + ".png");
-        BufferedImage image = ImageIO.read(file.toFile());
-        if (image == null) throw new IOException("Invalid PNG: " + id + ".png");
-        if (settings != null && !(settings instanceof Map<?, ?>)) throw new IOException("Invalid glyph settings: " + id);
+        BufferedImage image;
+        try {
+            image = ImageIO.read(file.toFile());
+        } catch (IOException exception) {
+            throw new IOException("Cannot decode glyph PNG '" + file + "'", exception);
+        }
+        if (image == null) throw new IOException("Invalid PNG for glyph '" + id + "': " + file);
+        if (settings != null && !(settings instanceof Map<?, ?>)) {
+            throw new IOException("Settings for glyph '" + id + "' in glyphs.yml must be a mapping");
+        }
         Map<?, ?> values = settings == null ? Map.of() : (Map<?, ?>) settings;
-        int height = setting(values, "height", image.getHeight());
-        int ascent = setting(values, "ascent", height);
-        if (height < 1 || height > 256 || ascent < -256 || ascent > height) throw new IOException("Invalid height/ascent for glyph: " + id);
+        int height = setting(id, values, "height", image.getHeight());
+        int ascent = setting(id, values, "ascent", height);
+        if (height < 1 || height > 256 || ascent < -256 || ascent > height) {
+            throw new IOException("Glyph '" + id + "' has height=" + height + " and ascent=" + ascent
+                    + "; height must be 1..256 and ascent must be -256..height");
+        }
         int width = (int) Math.round((double) image.getWidth() * height / image.getHeight());
         return new Glyph(id, width, height, ascent, advance(image, height));
     }
@@ -127,7 +137,11 @@ public final class ResourcePackGenerator {
     private Path writePack(ResourcePack pack, Path output) throws IOException {
         Path temporary = Files.createTempFile(output, "coreui-", ".zip");
         try {
-            pack.generate(temporary.toString(), Deflater.DEFAULT_COMPRESSION, false).join();
+            try {
+                pack.generate(temporary.toString(), Deflater.DEFAULT_COMPRESSION, false).join();
+            } catch (java.util.concurrent.CompletionException exception) {
+                throw new IOException("Failed to generate CoreUi.zip in " + output, exception.getCause());
+            }
             Path target = output.resolve("CoreUi.zip");
             try {
                 Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -140,11 +154,11 @@ public final class ResourcePackGenerator {
         }
     }
 
-    private static int setting(Map<?, ?> values, String key, int fallback) throws IOException {
+    private static int setting(String id, Map<?, ?> values, String key, int fallback) throws IOException {
         Object value = values.get(key);
         if (value == null) return fallback;
         if (!(value instanceof Number number) || number.doubleValue() != number.intValue()) {
-            throw new IOException("Glyph " + key + " must be an integer");
+            throw new IOException("Glyph '" + id + "' setting '" + key + "' must be an integer, got " + value);
         }
         return number.intValue();
     }

@@ -9,11 +9,17 @@ import org.jetbrains.annotations.NotNull;
 
 public class BitmapUnicodeProvider extends AbstractUnicodeProvider {
 
-    @JsonProperty("ascent")
+    @JsonIgnore
     public final double ascent;
 
-    @JsonProperty("height")
+    @JsonIgnore
     public final double height;
+
+    @JsonProperty("ascent")
+    private int bitmapAscent() { return (int) ascent; }
+
+    @JsonProperty("height")
+    private int bitmapHeight() { return (int) height; }
 
     @JsonProperty("file")
     public final String file;
@@ -27,11 +33,7 @@ public class BitmapUnicodeProvider extends AbstractUnicodeProvider {
      */
     @JsonIgnore
     public BitmapUnicodeProvider(char unicodeChar, String namespacedTexturePath, double ascent, double height){
-        super(UnicodeType.BITMAP);
-        this.ascent = ascent;
-        this.height = height;
-        this.file = namespacedTexturePath;
-        chars = new String[]{String.valueOf(unicodeChar)};
+        this(new String[]{String.valueOf(unicodeChar)}, namespacedTexturePath, ascent, height);
     }
 
 
@@ -72,6 +74,10 @@ public class BitmapUnicodeProvider extends AbstractUnicodeProvider {
     @JsonIgnore
     public BitmapUnicodeProvider(String[] unicodeChars, String namespacedTexturePath, double ascent, double height){
         super(UnicodeType.BITMAP);
+        if (ascent != (int) ascent || height != (int) height || height < 1 || ascent > height) {
+            throw new IllegalArgumentException("Bitmap font '" + namespacedTexturePath
+                    + "' needs integer ascent and positive integer height, with ascent at most height");
+        }
         this.ascent = ascent;
         this.height = height;
         chars = unicodeChars;

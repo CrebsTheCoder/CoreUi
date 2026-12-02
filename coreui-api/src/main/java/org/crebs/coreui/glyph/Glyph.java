@@ -6,6 +6,16 @@ import net.kyori.adventure.text.format.ShadowColor;
 import net.kyori.adventure.text.format.TextColor;
 
 public record Glyph(String id, int width, int height, int ascent, int advance) {
+    public Glyph {
+        if (id == null || !id.matches("[a-z0-9_-]+(/[a-z0-9_-]+)*")) {
+            throw new IllegalArgumentException("Invalid glyph ID '" + id + "': use lowercase path segments with letters, digits, underscores or hyphens");
+        }
+        if (width < 0 || height < 1 || height > 256 || ascent < -256 || ascent > height || advance < 1) {
+            throw new IllegalArgumentException("Invalid metrics for glyph '" + id + "': width=" + width
+                    + ", height=" + height + " (1..256), ascent=" + ascent + " (-256..height), advance=" + advance);
+        }
+    }
+
     public Key font() {
         return Key.key("coreui", "custom/" + id);
     }

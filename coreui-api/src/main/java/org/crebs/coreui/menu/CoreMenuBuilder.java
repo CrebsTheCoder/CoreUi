@@ -5,6 +5,7 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.crebs.coreui.platform.MenuViewer;
 import org.crebs.coreui.menu.element.*;
 import org.crebs.coreui.menu.style.ThemeColour;
+import org.crebs.coreui.menu.style.MenuTheme;
 import org.crebs.coreui.menu.style.ButtonStyle;
 import java.util.*;
 import java.util.function.*;
@@ -15,7 +16,11 @@ public final class CoreMenuBuilder {
     private boolean headerEnabled;
     private Component header;
     private String defaultPage = "main";
-    private ThemeColour theme;
+    private MenuTheme theme;
+    private Consumer<MenuViewer> onOpen = viewer -> {};
+    private Consumer<MenuViewer> onClose = viewer -> {};
+    private CoreMenu.SwitchListener onSwitch = (viewer, previous, next) -> {};
+    private Layout layout;
     private int width = 300;
     private int height = 240;
     private boolean rememberValues;
@@ -57,8 +62,90 @@ public final class CoreMenuBuilder {
     }
 
     public CoreMenuBuilder theme(ThemeColour value) {
+        return menuTheme(MenuTheme.of(value));
+    }
+
+    public CoreMenuBuilder menuTheme(MenuTheme value) {
         theme = Objects.requireNonNull(value);
         return this;
+    }
+
+    public CoreMenuBuilder onOpen(Consumer<MenuViewer> action) {
+        onOpen = Objects.requireNonNull(action);
+        return this;
+    }
+
+    public CoreMenuBuilder onClose(Consumer<MenuViewer> action) {
+        onClose = Objects.requireNonNull(action);
+        return this;
+    }
+
+    /** runs on the old menu when you open another one for the same player */
+    public CoreMenuBuilder onSwitch(CoreMenu.SwitchListener action) {
+        onSwitch = Objects.requireNonNull(action);
+        return this;
+    }
+
+    /**
+     * adds elements left to right. Give each one a width or the first one can take up the whole row.
+     * @param padding gap from the edge of the menu
+     * @param spacing gap between elements
+     * @param children add your elements here with add()
+     */
+    public CoreMenuBuilder row(int padding, int spacing, Consumer<CoreMenuBuilder> children) {
+        return row(0, 0, padding, spacing, children);
+    }
+
+    public CoreMenuBuilder row(int x, int y, int padding, int spacing, Consumer<CoreMenuBuilder> children) {
+        return layout(true, x, y, padding, spacing, children);
+    }
+
+    /** stacks elements from top to bottom. The default width fills the space inside the padding. */
+    public CoreMenuBuilder column(int padding, int spacing, Consumer<CoreMenuBuilder> children) {
+        return column(0, 0, padding, spacing, children);
+    }
+
+    public CoreMenuBuilder column(int x, int y, int padding, int spacing, Consumer<CoreMenuBuilder> children) {
+        return layout(false, x, y, padding, spacing, children);
+    }
+
+    private CoreMenuBuilder layout(boolean horizontal, int x, int y, int padding, int spacing, Consumer<CoreMenuBuilder> children) {
+        if (layout != null) throw new IllegalStateException("Layout groups cannot be nested");
+        if (x < 0 || y < 0 || padding < 0 || spacing < 0
+                || x + 2L * padding >= width || y + 2L * padding >= height) {
+            throw new IllegalArgumentException("Invalid layout origin (" + x + ", " + y + "), padding "
+                    + padding + " or spacing " + spacing + " in menu '" + id + "'");
+        }
+        layout = new Layout(horizontal, x + padding, y + padding, padding, spacing);
+        int start = elements.size();
+        try {
+            children.accept(this);
+        } catch (RuntimeException | Error exception) {
+            for (MenuElement element : elements.subList(start, elements.size())) elementIds.remove(element.id());
+            elements.subList(start, elements.size()).clear();
+            throw exception;
+        } finally {
+            layout = null;
+        }
+        return this;
+    }
+
+    private static final class Layout {
+        private final boolean horizontal;
+        private final int left;
+        private final int top;
+        private final int padding;
+        private final int spacing;
+        private long next;
+
+        private Layout(boolean horizontal, int left, int top, int padding, int spacing) {
+            this.horizontal = horizontal;
+            this.left = left;
+            this.top = top;
+            this.padding = padding;
+            this.spacing = spacing;
+            next = horizontal ? left : top;
+        }
     }
 
     public CoreMenuBuilder header() {
@@ -76,6 +163,7 @@ public final class CoreMenuBuilder {
         return header(MiniMessage.miniMessage().deserialize(value));
     }
 
+    /** keeps control values per player and menu id until the server restarts */
     public CoreMenuBuilder rememberValues() {
         rememberValues = true;
         return this;
@@ -91,7 +179,8 @@ public final class CoreMenuBuilder {
 
     public CoreMenuBuilder size(int width, int height) {
         if (width < 140 || width > 480 || height < 90 || height > 320) {
-            throw new IllegalArgumentException("Menu size must be within 140x90 and 480x320");
+            throw new IllegalArgumentException("Menu '" + id + "' is " + width + "x" + height
+                    + "; width must be 140..480 and height must be 90..320");
         }
         this.width = width;
         this.height = height;
@@ -107,6 +196,30 @@ public final class CoreMenuBuilder {
         return this;
     }
 
+    public CustomBuilder custom(String id, Function<ElementProperties, CustomElement> factory) {
+        return new CustomBuilder(id, factory);
+    }
+
+    public final class CustomBuilder extends ElementBuilder<CustomBuilder> {
+        private final Function<ElementProperties, CustomElement> factory;
+
+        private CustomBuilder(String id, Function<ElementProperties, CustomElement> factory) {
+            super(id);
+            this.factory = Objects.requireNonNull(factory);
+        }
+
+        protected CustomBuilder self() { return this; }
+
+        protected MenuElement create() {
+            ElementProperties properties = properties();
+            CustomElement element = Objects.requireNonNull(factory.apply(properties));
+            if (!properties.equals(element.properties())) {
+                throw new IllegalArgumentException("Custom element must use the properties supplied by its builder");
+            }
+            return element;
+        }
+    }
+
     public LabelBuilder label(String id, Component text) {
         return new LabelBuilder(id).label(text);
     }
@@ -117,6 +230,25 @@ public final class CoreMenuBuilder {
 
     public ButtonBuilder button(String id) {
         return new ButtonBuilder(id);
+    }
+
+    /** opens a Minecraft text dialog when clicked. onChange runs when the player saves a different value. */
+    public TextInputBuilder textInput(String id) { return new TextInputBuilder(id); }
+
+    public final class TextInputBuilder extends ElementBuilder<TextInputBuilder> {
+        private String initial = "";
+        private int maxLength = 64;
+        private BiConsumer<MenuViewer, String> onChange = (viewer, value) -> {};
+
+        private TextInputBuilder(String id) { super(id); }
+        public TextInputBuilder initialValue(String value) { initial = Objects.requireNonNull(value); return this; }
+        public TextInputBuilder maxLength(int value) { maxLength = value; return this; }
+        public TextInputBuilder onChange(BiConsumer<MenuViewer, String> action) {
+            onChange = Objects.requireNonNull(action);
+            return this;
+        }
+        protected TextInputBuilder self() { return this; }
+        protected MenuElement create() { return new TextInputElement(properties(), initial, maxLength, onChange); }
     }
 
     public ToggleBuilder toggle(String id) {
@@ -155,12 +287,10 @@ public final class CoreMenuBuilder {
             throw new IllegalStateException("Default page has no elements");
         }
         for (MenuElement element : elements) {
-            Bounds b = element.bounds();
-            if ((long) b.x() + b.width() > width || (long) b.y() + b.height() > height) {
-                throw new IllegalStateException("Element is outside the menu: " + element.id());
-            }
-            if (element instanceof DropdownElement dropdown && b.y() + 36 + dropdown.options().size() * 24 > height) {
-                throw new IllegalStateException("Dropdown options extend outside the menu: " + element.id());
+            try {
+                CoreMenu.validatePlacement(id, width, height, element);
+            } catch (IllegalArgumentException exception) {
+                throw new IllegalStateException(exception.getMessage(), exception);
             }
             if (element instanceof ButtonElement button && button.targetPage() != null
                     && elements.stream().noneMatch(e -> e.page().equals(button.targetPage()))) {
@@ -178,7 +308,7 @@ public final class CoreMenuBuilder {
         }
         Component visibleHeader = headerEnabled ? Objects.requireNonNullElse(header, title) : null;
         return new CoreMenu(id, title, visibleHeader,
-                defaultPage, theme, width, height, rememberValues, elements);
+                defaultPage, theme, width, height, rememberValues, elements, new MenuLifecycle(onOpen, onClose, onSwitch));
     }
 
     public abstract class ElementBuilder<B extends ElementBuilder<B>> {
@@ -191,6 +321,7 @@ public final class CoreMenuBuilder {
         protected Component label = Component.empty();
         protected Component description = Component.empty();
         private boolean added;
+        private boolean positioned;
 
         protected ElementBuilder(String id) {
             this.id = id;
@@ -200,13 +331,21 @@ public final class CoreMenuBuilder {
 
         protected abstract MenuElement create();
 
+        /** pixels from the top left of the menu body, below the header if you added one */
         public B position(int x, int y) {
+            if (x < 0 || y < 0) {
+                throw new IllegalArgumentException("Element '" + id + "' has negative position (" + x + ", " + y + ")");
+            }
+            positioned = true;
             this.x = x;
             this.y = y;
             return self();
         }
 
         public B size(int width, int height) {
+            if (width < 1 || height < 1) {
+                throw new IllegalArgumentException("Element '" + id + "' needs a positive size, got " + width + "x" + height);
+            }
             this.width = width;
             this.height = height;
             return self();
@@ -254,7 +393,33 @@ public final class CoreMenuBuilder {
             if (added) {
                 throw new IllegalStateException("Element already added: " + id);
             }
-            addElement(create());
+            // if you set a position yourself, leave it there
+            Layout group = positioned ? null : layout;
+            if (group != null) {
+                int available = group.horizontal ? CoreMenuBuilder.this.width : CoreMenuBuilder.this.height;
+                if (group.next >= available - group.padding) {
+                    throw new IllegalArgumentException("Layout has no room for element '" + id + "'");
+                }
+                x = group.horizontal ? (int) group.next : group.left;
+                y = group.horizontal ? group.top : (int) group.next;
+                if (width < 0) width = Math.min(470, CoreMenuBuilder.this.width - x - group.padding);
+                if (height < 0) height = CoreMenuBuilder.this.height - y - group.padding;
+            }
+            MenuElement element;
+            try {
+                element = create();
+            } catch (IllegalArgumentException exception) {
+                throw new IllegalArgumentException("Invalid element '" + id + "': " + exception.getMessage(), exception);
+            }
+            if (group != null) {
+                Bounds bounds = element.bounds();
+                if ((long) x + bounds.width() > CoreMenuBuilder.this.width - group.padding
+                        || (long) y + bounds.height() > CoreMenuBuilder.this.height - group.padding) {
+                    throw new IllegalArgumentException("Element '" + id + "' at " + bounds + " exceeds layout padding " + group.padding);
+                }
+                group.next += (group.horizontal ? bounds.width() : bounds.height()) + (long) group.spacing;
+            }
+            addElement(element);
             added = true;
             return CoreMenuBuilder.this;
         }

@@ -1,6 +1,7 @@
 package org.crebs.coreui.pack.unicode;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import net.outmoded.packer.JsonTemplate;
 import org.jetbrains.annotations.NotNull;
@@ -20,6 +21,7 @@ public abstract class AbstractUnicodeProvider implements UnicodeProviderInterfac
 
     @JsonProperty("type")
     public final String type;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonProperty("filter")
     private HashMap<String, Object> filter = null;
 

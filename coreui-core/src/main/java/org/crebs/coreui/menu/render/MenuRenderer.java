@@ -9,6 +9,8 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.crebs.coreui.menu.Metrics;
 import org.crebs.coreui.menu.element.*;
 import org.crebs.coreui.menu.style.ThemeColour;
+import org.crebs.coreui.glyph.Glyph;
+import java.util.function.Consumer;
 import org.crebs.coreui.menu.style.ButtonStyle;
 import org.crebs.coreui.menu.session.MenuSession;
 import org.crebs.coreui.menu.session.Motion;
@@ -16,6 +18,7 @@ import org.crebs.coreui.menu.session.PopupAnimation;
 import org.jspecify.annotations.NonNull;
 
 import java.util.*;
+import org.crebs.coreui.platform.MenuViewer;
 import org.crebs.coreui.platform.RenderedMenu;
 import static org.crebs.coreui.menu.render.MenuSkin.*;
 
@@ -74,8 +77,8 @@ public final class MenuRenderer {
         frame.session = Objects.requireNonNull(session);
         session.renderTick(tick);
         frame.dark = session.getTheme() == ThemeColour.DARK;
-        frame.foreground = frame.dark ? 0xF0F0F0 : 0x252826;
-        frame.secondary = frame.dark ? 0xB5B9B6 : 0x575D59;
+        frame.foreground = session.getMenuTheme().foreground();
+        frame.secondary = session.getMenuTheme().secondary();
         return frame.draw();
     }
 
@@ -83,7 +86,7 @@ public final class MenuRenderer {
         session.clearClicks();
         if (session.getMenu().hasHeader()) header();
         quad(0, 0, session.getMenu().getWidth(), session.getMenu().getHeight(), dark ? PANEL_DARK : PANEL_LIGHT);
-        List<MenuElement> visible = session.getMenu().getElements().stream()
+        List<MenuElement> visible = session.getElements().stream()
                 .filter(e -> e.visibleOn(session.getActivePage())).toList();
         DropdownElement popup = visible.stream().filter(DropdownElement.class::isInstance)
                 .map(DropdownElement.class::cast).filter(e -> session.isExpanded(e) || session.popupAnimation(e) != null)
@@ -116,7 +119,9 @@ public final class MenuRenderer {
                 case SliderElement slider -> slider(slider);
                 case DropdownElement dropdown -> dropdown(dropdown);
                 case DisplayElement display -> display(display);
-                default -> throw new IllegalStateException("Unexpected value: " + element);
+                case CustomElement custom -> custom(custom);
+                case TextInputElement input -> textInput(input);
+                default -> throw new IllegalArgumentException("Element '" + element.id() + "' must implement CustomElement to render");
             }
         }
         Bounds focus = focusBounds.get(session.getFocusedId());
@@ -146,6 +151,61 @@ public final class MenuRenderer {
             }
         }
         return body;
+    }
+
+    private void textInput(TextInputElement element) {
+        Key click = session.registerClick(element, viewer -> {});
+        Bounds bounds = element.bounds();
+        String value = session.textValue(element);
+        Component description = element.properties().description();
+        if (!value.isEmpty()) {
+            int end = value.length();
+            while (end > 0 && textWidth(Component.text(value.substring(0, end))) > bounds.width() - 20) {
+                end = value.offsetByCodePoints(end, -1);
+            }
+            description = Component.text(value.substring(0, end));
+        }
+        row(element, description, click);
+        hitBox(bounds, click);
+        focusBounds.put(element.id(), bounds);
+    }
+
+    private void custom(CustomElement element) {
+        Bounds bounds = element.bounds();
+        element.render(new CustomElement.Canvas() {
+            @Override
+            public void text(int x, int y, Component text) {
+                checkPosition(x, y, textWidth(text), 9);
+                label(bounds.x() + x, bounds.y() + y, text, foreground, null);
+            }
+
+            @Override
+            public void glyph(int x, int y, Glyph glyph) {
+                checkPosition(x, y, glyph.width(), glyph.height());
+                int baseline = bounds.y() + y + contentTop() + glyph.ascent() - 8;
+                placeAtLine(bounds.x() + x, Math.floorDiv(baseline, 9),
+                        glyph.component(Math.floorMod(baseline, 9)), glyph.advance(), null);
+            }
+
+            @Override
+            public boolean focused() { return element.id().equals(session.getFocusedId()); }
+
+            @Override
+            public boolean pressed() { return held(element); }
+
+            @Override
+            public void onClick(Consumer<MenuViewer> action) {
+                hitBox(bounds, session.registerClick(element, action));
+                focusBounds.put(element.id(), bounds);
+            }
+
+            private void checkPosition(int x, int y, int width, int height) {
+                if (x < 0 || y < 0 || (long) x + width > bounds.width() || (long) y + height > bounds.height()) {
+                    throw new IllegalArgumentException("Drawing at (" + x + ", " + y
+                            + ") exceeds bounds of custom element '" + element.id() + "': " + bounds);
+                }
+            }
+        });
     }
 
     private void header() {

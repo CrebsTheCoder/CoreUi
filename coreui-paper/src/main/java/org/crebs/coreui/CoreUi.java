@@ -4,6 +4,7 @@ import net.kyori.adventure.key.Key;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.crebs.coreui.menu.CoreMenu;
+import org.crebs.coreui.menu.element.MenuElement;
 import org.crebs.coreui.menu.style.ThemeColour;
 import org.crebs.coreui.menu.listener.MenuListener;
 import org.crebs.coreui.menu.session.MenuSession;
@@ -22,6 +23,7 @@ public final class CoreUi extends JavaPlugin {
     public CoreUiRuntime getRuntime() { return Objects.requireNonNull(runtime, "CoreUi is not enabled"); }
     public GlyphManager getGlyphs() { return Objects.requireNonNull(glyphs, "CoreUi is not enabled"); }
     public CompletableFuture<Path> reloadPack() { return getGlyphs().reload(); }
+    /** builds CoreUi.zip in this folder for this reload */
     public CompletableFuture<Path> reloadPack(Path outputDirectory) { return getGlyphs().reload(outputDirectory); }
 
     private void configurePackOutput() {
@@ -32,8 +34,13 @@ public final class CoreUi extends JavaPlugin {
         getGlyphs().setOutputDirectory(path);
     }
 
+    /** call this on the server thread. Opening a menu replaces the player's current CoreUi menu. */
     public void open(Player player, CoreMenu menu) { getRuntime().open(new PaperViewer(player), menu); }
     public Optional<MenuSession> getSession(Player player) { return getRuntime().getSession(new PaperViewer(player)); }
+    /** swap one element for this player. Keep the same id, page and type. */
+    public void updateElement(Player player, MenuElement replacement) {
+        getRuntime().updateElement(new PaperViewer(player), replacement);
+    }
     public void refresh(Player player) { getRuntime().refresh(new PaperViewer(player)); }
     public void navigate(Player player, String page) { getRuntime().navigate(new PaperViewer(player), page); }
     public void focus(Player player, String elementId) { getRuntime().focus(new PaperViewer(player), elementId); }

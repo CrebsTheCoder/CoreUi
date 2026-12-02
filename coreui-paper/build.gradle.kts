@@ -10,8 +10,9 @@ tasks {
         jvmArgs("-Xms2G", "-Xmx2G")
     }
     processResources {
-        inputs.property("version", project.version)
-        filesMatching("plugin.yml") { expand("version" to project.version) }
+        val pluginVersion = project.version.toString()
+        inputs.property("version", pluginVersion)
+        filesMatching("plugin.yml") { expand("version" to pluginVersion) }
     }
     jar {
         archiveBaseName = "CoreUi"

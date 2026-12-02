@@ -1,5 +1,6 @@
 package org.crebs.coreui.pack;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.crebs.coreui.glyph.GlyphManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -28,7 +29,21 @@ class ResourcePackGeneratorTest {
         try (ZipFile zip = new ZipFile(result.path().toFile())) {
             assertNotNull(zip.getEntry("pack.mcmeta"));
             assertNotNull(zip.getEntry("assets/coreui/textures/custom/icons/coin.png"));
-            assertNotNull(zip.getEntry("assets/coreui/font/custom/icons/coin.json"));
+            var font = zip.getEntry("assets/coreui/font/custom/icons/coin.json");
+            assertNotNull(font);
+            try (var stream = zip.getInputStream(font)) {
+                var providers = new ObjectMapper().readTree(stream).path("providers");
+                assertEquals(9, providers.size());
+                for (int offset = 0; offset < 9; offset++) {
+                    var provider = providers.get(offset);
+                    assertEquals("bitmap", provider.path("type").asText());
+                    assertEquals("coreui:custom/icons/coin.png", provider.path("file").asText());
+                    assertTrue(provider.path("height").isIntegralNumber());
+                    assertEquals(12, provider.path("height").asInt());
+                    assertEquals(8 - offset, provider.path("ascent").asInt());
+                    assertEquals(String.valueOf((char) ('\uE000' + offset)), provider.path("chars").get(0).asText());
+                }
+            }
         }
         assertEquals(12, result.glyphs().get("icons/coin").height());
         assertEquals(8, result.glyphs().get("icons/coin").ascent());
